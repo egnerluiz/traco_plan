@@ -1,0 +1,374 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Traço • Planta baixa</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f4;color:#193442;font:15px system-ui}header,nav,footer,section{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:14px 3%}header{background:#163444;color:white}strong{font-size:22px}i{flex:1}button,input,select{font:inherit;border:1px solid #bdcdd2;border-radius:8px;background:white;color:#183646;padding:9px 12px}button{cursor:pointer}button:hover{border-color:#079486}button.on,#png{background:#08796d;color:white;border-color:#08796d}button:disabled{opacity:.45}nav{background:white}section{font-size:14px}input{width:90px}main{margin:0 3%;overflow:auto;height:clamp(360px,62vh,950px);border:1px solid #bdcdd2;border-radius:10px;background:white}canvas{display:block;touch-action:none;cursor:crosshair}footer{justify-content:space-between}b{color:#06685f;font-size:18px}small{font-size:14px}#hint{color:#075c58}label{white-space:nowrap}
+</style>
+<header><strong>◩ Traço</strong> Planta baixa<i></i><button id="account">Entrar</button><button id="load">Abrir projeto</button><input type="file" hidden id="file" accept=".json"><button id="save">Salvar projeto</button><button id="png">Exportar PNG ↓</button></header>
+<nav><span id="tools"></span><i></i><button id="undo">↶ Desfazer</button><button id="redo">↷ Refazer</button><button id="clear">Limpar</button></nav>
+<section><div id="options" hidden>
+<label id="catalog">Modelo <select id="model"></select></label>
+<label id="caption">Texto <input id="words" maxlength="60" value="Sala" style="width:180px"></label>
+<label id="wide">Largura (m) <input id="ow" type="number" min=".1" max="15" step=".01"></label>
+<label><span id="dimension">Profundidade (m)</span> <input id="oh" type="number" min=".05" max="15" step=".01"></label>
+<button id="turn">↻ Girar 90°</button>
+<button id="copy">Duplicar</button>
+<button id="remove">Excluir</button>
+</div>
+<style>#tools,#options:not([hidden]){display:flex;gap:6px;flex-wrap:wrap;align-items:center}#options{width:100%}#remove{color:#9b3636}#tools button{padding:8px 10px}</style>
+<label id="widthLabel">Largura (m) <input type="number" id="w" min="0.1" max="30" step=".1" placeholder="Livre"></label><label id="heightLabel">Altura (m) <input id="h" type="number" min=".1" max="30" step=".1" placeholder="Livre"></label><button hidden id="doorDelete" style="color:#9b3636">Excluir porta</button><span id="hint"></span></section>
+<main><canvas id="board" aria-label="Grade de desenho de 30 por 30 metros"></canvas></main>
+<footer><b id="area"></b><span id="measure"></span><small>Grade de 10 cm · Linhas fortes a cada metro</small><label>Zoom <select id="zoom"><option value="40">50%</option><option value="80" selected>100%</option><option value="120">150%</option></select></label></footer>
+<script>
+const $=id=>document.getElementById(id),c=$('board'),g=c.getContext('2d'),N=300,fmt=n=>n.toLocaleString('pt-BR',{maximumFractionDigits:2}),m=n=>fmt(n/10)+' m';
+let data=[],past=[],future=[],mode=0,start=null,tmp=[],s=8,A=0;
+const names=['▭ Cômodo','╱ Parede','◿ Porta','═ Janela','⌫ Apagar'],tips=['Arraste de um canto ao outro ou preencha as duas medidas e clique.','Arraste na horizontal ou vertical. A largura define o comprimento.','Clique na parede. Clique de novo na porta para inverter a abertura.','Clique na parede para inserir uma janela.','Clique na porta, no arco ou no vão para apagar só a porta. Clique em outros itens para removê-los.'];
+const models=[['Texto',1,.22],['Sofá',2.1,.9],['Cama de casal',1.58,1.98],['Cama de solteiro',.88,1.88],['Mesa com 4 cadeiras',1.8,1.6],['Poltrona',.85,.85],['Guarda-roupa',2,.6],['Escrivaninha',1.2,.6],['Cadeira',.48,.5],['Bancada com pia',1.4,.6],['Fogão',.6,.65],['Geladeira',.7,.7],['Planta em vaso',.7,.7],['Vaso sanitário',.4,.7],['Bancada sem pia',1.8,.6],['TV',1.24,.25],['Escada reta',1,3.6],['Escada em L',2.5,2.5]];
+let sel=null,drag=null,rotation=0;
+names.push('T Texto','Móveis','Planta em vaso','Vaso sanitário','✥ Mover / editar');
+tips.push(...Array(4).fill('Clique na grade para inserir. Depois, arraste para mover.'),'Clique em um item para editar ou arraste para mover.');
+for(let k of [1,2,3,4,5,6,7,8,9,14,10,11,15,16,17]){let o=document.createElement('option');o.value=k;o.textContent=models[k][0];$('model').append(o)}
+function kind(){return mode===5?0:mode===6?+$('model').value:mode===7?12:13}
+function panel(){$('doorDelete').hidden=true;
+let k=sel?sel[5]:kind(),show=mode>=5&&mode<=9&&(mode!==9||sel);
+$('options').hidden=!show;$('catalog').hidden=mode!==6;$('caption').hidden=$('wide').hidden=false;$('caption').hidden=k!==0;$('wide').hidden=!k;
+$('dimension').textContent=k?'Profundidade (m)':'Altura da letra (m)';
+for(let id of ['copy','remove'])$(id).hidden=!sel;
+if(!show)return;
+$('ow').value=sel?sel[3]/10:models[k][1];$('oh').value=sel?sel[4]/10:models[k][2];
+if(sel&&!k)$('words').value=sel[7];rotation=sel?sel[6]:0
+}
+$('model').onchange=panel;
+function form(x,y){
+let k=sel?sel[5]:kind(),w=+$('ow').value*10,h=+$('oh').value*10,t=k?'':$('words').value.trim();
+if(!$('oh').reportValidity()||(k&&!$('ow').reportValidity()))return;
+if(!k){if(!t){$('hint').textContent='Digite um texto antes de inserir.';return}g.font='bold 100px Arial';w=g.measureText(t).width*h/100;if(w>290){$('hint').textContent='Reduza a altura ou o comprimento do texto.';return}}
+return fit([5,x,y,w,h,k,rotation,t])}
+function bounds(z){let [,x,y,w,h,k,r]=z;if(!k)h*=1.3;if(r%2)[w,h]=[h,w];return [x-w/2,y-h/2,x+w/2,y+h/2]}
+function fit(z){let [a,b,d,e]=bounds(z);z[1]+=Math.max(0,-a)-Math.max(0,d-N);z[2]+=Math.max(0,-b)-Math.max(0,e-N);return z}
+function hit(x,y){return data.findLast(z=>{if(z[0]!==5)return false;let [a,b,d,e]=bounds(z);return x>=a-.4&&x<=d+.4&&y>=b-.4&&y<=e+.4})}
+function select(z){choose(9);sel=z;panel();draw()}
+function put(z,add=false){if(!z)return;let old=sel;commit(add?[...data,z]:data.map(p=>p===old?z:p));select(z)}
+function update(){if(sel)put(form(sel[1],sel[2]))}
+for(let id of ['ow','oh','words'])$(id).onchange=update;
+$('words').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
+$('turn').onclick=()=>{rotation=(rotation+1)%4;if(sel)update();else $('hint').textContent='Rotação de '+rotation*90+'°. Clique para inserir.'};
+$('copy').onclick=()=>put(fit([5,sel[1]+5,sel[2]+5,...sel.slice(3)]),true);
+$('remove').onclick=()=>commit(data.filter(p=>p!==sel));
+function furniture(z,active){
+let [,x,y,w,h,k,r,t]=z;g.save();g.translate(x*s,y*s);g.rotate(r*Math.PI/2);
+let W=w*s,H=h*s;
+if(!k){g.font='bold '+H+'px Arial';g.textAlign='center';g.textBaseline='middle';g.fillStyle='#153b50';g.fillText(t,0,0,W)}
+else{
+g.save();g.scale(W/100,H/100);g.translate(-50,-50);g.strokeStyle='#385568';g.lineWidth=135/Math.min(W,H);
+function shape(f){g.fillStyle=f;g.fill();g.stroke()}
+function box(a,b,c,d,f='#fafcfa',r=5){g.beginPath();g.roundRect(a,b,c,d,r);shape(f)}
+function oval(a,b,c,d,f='#fafcfa',angle=0){g.beginPath();g.ellipse(a,b,c,d,angle,0,Math.PI*2);shape(f)}
+let fabric='#bcdad8',wood='#ecd4b3',blue='#d4e5ef';
+if(k===1||k===5){box(1,2,98,96,fabric,10);let n=k===1?3:1;for(let i=0;i<n;i++)box(10+i*80/n,23,80/n,71,'#deefeb');box(5,4,90,22,fabric);for(let a of [1,89])box(a,19,10,77,fabric)}
+if(k===2||k===3){box(1,1,98,98,wood);box(4,5,92,91);let n=k===2?2:1;for(let i=0;i<n;i++)box(9+i*43,8,86/n-4,18);box(4,30,92,66,blue);box(4,29,92,10,'#a5c8da')}
+if(k===4){for(let a of [17,57])for(let b of [1,73])box(a,b,26,26,fabric);box(6,18,88,64,wood,9);oval(50,50,9,10,'#fff7ea')}
+if(k===6){for(let i=0;i<4;i++){box(i*25,1,25,98,wood,1);line(i*25+7,89,i*25+18,89,'#815e40',2)}}
+if(k===7){box(1,1,98,98,wood);box(26,12,48,13,blue);box(32,48,36,24)}
+if(k===8){box(7,5,86,90,fabric,14);box(6,2,88,17,'#81b9b6')}
+if(k===9){box(1,1,98,98,blue);box(8,17,46,73);oval(31,55,4,9,blue);box(29,5,4,28,blue);for(let a=61;a<94;a+=6)line(a,20,a,84,'#7291a1',1)}
+if(k===10){box(1,1,98,98);for(let a of [26,74])for(let b of [25,73]){oval(a,b,17,17,blue);oval(a,b,8,8)}}
+if(k===11){box(1,1,98,98,blue);box(3,82,94,16);box(15,89,35,4,blue)}
+if(k===12){oval(50,50,33,33,'#d9ab7d');g.strokeStyle='#276c53';for(let i=0;i<10;i++){let a=i*Math.PI/5;oval(50+24*Math.cos(a),50+24*Math.sin(a),24,10,i%2?'#84be86':'#549d79',a)}oval(50,50,13,13,'#bad886')}
+if(k===14){box(1,2,98,96,'#f3e7d5',2);box(1,2,98,10,'#d6c6b2',1)}
+if(k===15){box(33,16,34,80,'#bccbd2',6);box(46,20,8,46,'#526675',2);box(1,33,98,28,'#1a3547',3);line(4,55,96,55,'#92d6db',3)}
+if(k===16||k===17){
+g.restore();g.save();g.translate(-W/2,-H/2);
+const turn=k===17,b=turn?Math.min(W,H)*.36:W,land=turn?b:0,ink='#345268';
+g.fillStyle='#f8f5ed';g.strokeStyle=ink;g.lineWidth=1.6;
+g.beginPath();g.moveTo(0,0);g.lineTo(W,0);if(turn){g.lineTo(W,b);g.lineTo(b,b)}g.lineTo(b,H);g.lineTo(0,H);g.closePath();g.fill();g.stroke();
+let n=Math.max(2,Math.round((H-land)/(s*2.8))),m=Math.max(2,Math.round((W-b)/(s*2.8)));
+for(let i=1;i<=n;i++)line(0,H-i*(H-land)/n,b,H-i*(H-land)/n,ink,1);
+if(turn)for(let i=0;i<m;i++)line(b+i*(W-b)/m,0,b+i*(W-b)/m,b,ink,1);
+let x=turn?W*.92:b/2,y=turn?b/2:H*.08,d=Math.min(8,b*.19,H*.15);
+for(let [col,r] of [['white',4],['#007668',2]]){
+line(b/2,H*.93,b/2,y,col,r);if(turn)line(b/2,y,x,y,col,r);
+for(let j of [-1,1])line(x,y,turn?x-d:x+j*d*.65,turn?y+j*d*.65:y+d,col,r)}
+}
+if(k===13){oval(50,57,44,41);oval(50,60,31,29,blue);box(2,1,96,25);oval(50,13,7,4,blue)}
+g.restore()}
+if(active){g.strokeStyle='#008974';g.lineWidth=2;g.setLineDash([5,3]);g.strokeRect(-W/2-5,-H/2-5,W+10,H+10)}
+g.restore()}
+
+names.push('↗ Diagonal','↔ Régua','✎ Desenho livre')
+tips.push('Arraste de uma ponta à outra. A parede segue a grade de 10 cm.','Arraste entre dois pontos. A medida fica na planta até você apagá-la.','Arraste para desenhar. Use Apagar para remover um traço.')
+names.push('✂ Apagar trecho')
+tips.push('Arraste sobre uma parede. Solte para apagar o trecho vermelho. Use Desfazer para voltar.')
+let cut=null
+function cutPreview(a,b){
+let wall=cut.wall,[,x,y,u,v]=wall,L=lengthOf(wall),[px,py,t]=project(wall,a,b)
+if(t<.51)t=0;else if(L-t<.51)t=L
+let from=Math.min(t,cut.t),to=Math.max(t,cut.t)
+let at=q=>q===0?[x,y]:q===L?[u,v]:[x+(u-x)*q/L,y+(v-y)*q/L]
+cut.span=[...at(from),...at(to)]
+cut.from=from;cut.to=to
+$('measure').textContent=m(to-from);draw()
+}
+function applyCut(){
+let {wall,from,to,span}=cut;cut=null
+if(to-from<.49||to-from>=lengthOf(wall)-1e-7){$('hint').textContent='Arraste sobre apenas uma parte da parede.';return draw()}
+let [,x,y,u,v]=wall,L=lengthOf(wall),dx=(u-x)/L,dy=(v-y)/L
+let d=[],eps=1e-6
+for(let z of data){
+let [k,i,j,p,q]=z
+if(k>=5||Math.abs((i-x)*dy-(j-y)*dx)>eps||Math.abs((p-x)*dy-(q-y)*dx)>eps){d.push(z);continue}
+let l=(i-x)*dx+(j-y)*dy,r=(p-x)*dx+(q-y)*dy
+if(l>=to-eps||r<=from+eps){d.push(z);continue}
+if(k){$('hint').textContent='O trecho inclui uma porta ou janela. Escolha outro intervalo ou remova a abertura primeiro.';return draw()}
+if(l<from-eps)d.push([0,i,j,span[0],span[1]])
+if(r>to+eps)d.push([0,span[2],span[3],p,q])
+}
+commit(d);$('hint').textContent='Trecho de '+m(to-from)+' removido. Use Desfazer para restaurar.'
+}
+names.forEach((n,j)=>{let b=document.createElement('button');b.textContent=n;b.onclick=()=>choose(j);$('tools').append(b,' ')});
+function choose(j){cut=null;mode=j;$('measure').textContent='';sel=null;drag=null;panel();start=null;tmp=[];[...$('tools').children].forEach((b,k)=>b.className=k===j?'on':'');$('hint').textContent=tips[j];$('widthLabel').hidden=j>=4;$('heightLabel').hidden=j!==0;$('w').value=j===2?'0.8':j===3?'1.2':'';$('h').value='';draw()}
+function commit(d){past.push(data);future=[];data=d;refresh()}
+function refresh(){cut=null;sel=null;drag=null;panel();A=area(data);$('area').textContent='Área fechada  '+fmt(A)+' m²';$('undo').disabled=!past.length;$('redo').disabled=!future.length;tmp=[];start=null;draw()}
+
+const lengthOf=([,x,y,u,v])=>Math.hypot(u-x,v-y)
+function area(d){
+// Subdivide walls at intersections and overlapping endpoints.
+let walls=d.filter(z=>!z[0]),nodes=new Map(),eps=1e-7
+function vertex(x,y){
+let id=Math.round(x*1e6)+','+Math.round(y*1e6)
+if(!nodes.has(id))nodes.set(id,{x,y,adj:new Set(),seen:new Set()})
+return nodes.get(id)}
+for(let z of walls){
+let [,x,y,u,v]=z,dx=u-x,dy=v-y,ts=[0,1]
+for(let [,a,b,c,e] of walls){
+let f=c-a,h=e-b,den=dx*h-dy*f
+if(Math.abs(den)>eps){
+let t=((a-x)*h-(b-y)*f)/den,q=((a-x)*dy-(b-y)*dx)/den
+if(q>=-eps&&q<=1+eps&&t>0&&t<1)ts.push(t)
+}else if(Math.abs((a-x)*dy-(b-y)*dx)<eps){
+for(let t of dx?[(a-x)/dx,(c-x)/dx]:[(b-y)/dy,(e-y)/dy])if(t>0&&t<1)ts.push(t)
+}}
+let prev
+for(let t of ts.sort((a,b)=>a-b)){let p=vertex(x+t*dx,y+t*dy);if(prev&&prev!==p){prev.adj.add(p);p.adj.add(prev)}prev=p}
+}
+for(let p of nodes.values())p.edges=[...p.adj].sort((a,b)=>Math.atan2(a.y-p.y,a.x-p.x)-Math.atan2(b.y-p.y,b.x-p.x))
+let rings=[]
+for(let p of nodes.values())for(let q of p.edges){
+if(p.seen.has(q))continue
+let u=p,v=q,sum=0,ring=[]
+while(!u.seen.has(v)){
+u.seen.add(v);ring.push(u);sum+=u.x*v.y-v.x*u.y
+let next=v.edges[(v.edges.indexOf(u)+v.edges.length-1)%v.edges.length];u=v;v=next
+}
+if(sum< -eps)rings.push({ring,size:-sum/200})
+}
+function inside({x,y},ring){
+let hit=false,b=ring.at(-1)
+for(let a of ring){if((a.y>y)!=(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)hit=!hit;b=a}
+return hit}
+return rings.reduce((n,r)=>n+(rings.some(o=>o!==r&&inside(r.ring[0],o.ring))?0:r.size),0)
+}
+function mark(z){
+let [t,x,y,u,v]=z;g.save()
+if(t===7){
+g.beginPath();g.moveTo(x*s,y*s);for(let i=3;i<z.length;i+=2)g.lineTo(z[i]*s,z[i+1]*s)
+g.lineCap=g.lineJoin='round';g.strokeStyle='#2162b2';g.lineWidth=Math.max(2,s*.32);g.stroke()
+}else{
+let l=lengthOf(z)*s,col='#a5430d',txt=m(lengthOf(z))
+g.translate((x+u)*s/2,(y+v)*s/2);g.rotate(Math.atan2(v-y,u-x))
+line(-l/2,0,l/2,0,col,1.7)
+for(let e of [-l/2,l/2])line(e,-6,e,6,col,2)
+g.font='bold 13px Arial';g.textAlign='center';let w=g.measureText(txt).width+10
+g.fillStyle='#fff2df';g.fillRect(-w/2,-21,w,18);g.fillStyle=col;g.fillText(txt,0,-8)
+}g.restore()}
+function line(x,y,u,v,col,r){g.strokeStyle=col;g.lineWidth=r;g.beginPath();g.moveTo(x,y);g.lineTo(u,v);g.stroke()}
+function draw(clean=false){
+g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.save();g.translate(24,24);
+for(let i=0;i<=N;i++){let a=i*s,col=i%10?'#eaf0f3':'#bed2da';line(a,0,a,N*s,col,1);line(0,a,N*s,a,col,1);if(!(i%10)){g.fillStyle='#587283';g.font='11px Arial';g.fillText(i/10,a-3,-8);g.fillText(i/10,-20,a+4)}}
+let all=data.concat(tmp);
+for(let [t,x,y,u,v] of all.filter(z=>z[0]<5).sort((a,b)=>a[0]-b[0])){
+g.save();g.translate(x*s,y*s);g.rotate(Math.atan2(v-y,u-x));let l=Math.hypot(u-x,v-y)*s,r=Math.max(4,s*.95);
+if(!t){g.lineCap='square';line(0,0,l,0,tmp.length&&tmp.some(a=>a[1]==x&&a[2]==y&&a[3]==u&&a[4]==v)?'#099889':'#203e50',r)}
+else{line(0,0,l,0,'white',r+2);let col='#067b74';if(t===3){for(let z of [-r/2,0,r/2])line(0,z,l,z,col,1.5);line(0,-r/2,0,r/2,col,2);line(l,-r/2,l,r/2,col,2)}
+else{if(t===4)g.scale(1,-1);line(0,0,0,-l,col,2);g.beginPath();g.arc(0,0,l,-Math.PI/2,0);g.lineWidth=1;g.stroke()}}
+g.restore()}
+for(let [t,x,y,u,v] of all)if(!t&&Math.hypot(u-x,v-y)*s>53){g.save();g.translate((x+u)*s/2,(y+v)*s/2);g.rotate(x===u?-Math.PI/2:Math.atan2(v-y,u-x));g.textAlign='center';g.font='bold 13px Arial';g.fillStyle='#24495b';g.fillText(m(Math.hypot(u-x,v-y)),0,-10);g.restore()}
+for(let z of data)if(z[0]===5)furniture(z===sel&&drag?drag.next:z,!clean&&sel===z);for(let z of all)if(z[0]>=6)mark(z);if(cut&&!clean){let [a,b,i,j]=cut.span;line(a*s,b*s,i*s,j*s,'#d52d39',Math.max(7,s*1.25));for(let [x,y] of [[a,b],[i,j]]){g.beginPath();g.arc(x*s,y*s,5,0,Math.PI*2);g.fillStyle='#b52030';g.fill()}}g.restore()}
+function point(e){let b=c.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top].map(a=>Math.min(N,Math.max(0,mode===12?Math.round((a-24)*10/s)/10:Math.round((a-24)/s))))}
+
+function project([,x,y,u,v],a,b){
+let dx=u-x,dy=v-y,l=Math.hypot(dx,dy)||1,t=Math.min(l,Math.max(0,((a-x)*dx+(b-y)*dy)/l))
+return [x+dx*t/l,y+dy*t/l,t]}
+function near(z,a,b){let [x,y]=project(z,a,b);return Math.hypot(x-a,y-b)}
+function holds(z,[k,a,b,i,j]){return !z[0]&&near(z,a,b)<1e-6&&near(z,i,j)<1e-6}
+function inkHit(z,a,b){if(z[0]===6)return near(z,a,b)<=1.3
+if(z[0]===7)for(let i=1;i+3<z.length;i+=2)if(near([0,...z.slice(i,i+4)],a,b)<=1.3)return true
+return false}
+function doorAt(a,b){
+const tol=Math.max(1,8/s)
+let best=null,min=Infinity
+for(let z of data){
+let [t,x,y,u,v]=z
+if(t!==2&&t!==4)continue
+let l=lengthOf(z),dx=(u-x)/l,dy=(v-y)/l
+let X=(a-x)*dx+(b-y)*dy,Y=((a-x)*dy-(b-y)*dx)*(t===4?-1:1)
+let dist=Math.min(near(z,a,b),Math.hypot(X,Y-Math.min(l,Math.max(0,Y))))
+if(X>=0&&Y>=0)dist=Math.min(dist,Math.abs(Math.hypot(X,Y)-l))
+if(dist<=tol&&dist<min){best=z;min=dist}
+}
+return best}
+function single(a,b){
+let o=doorAt(a,b)||data.find(z=>z[0]&&z[0]<5&&near(z,a,b)<=1),wall=data.filter(z=>!z[0]&&near(z,a,b)<=1).sort((p,q)=>near(p,a,b)-near(q,a,b))[0];
+if(mode===4){let d=data.filter(z=>z!==(o||wall));if(d.length<data.length)commit(d.filter(z=>z[0]>=5||!z[0]||d.some(p=>holds(p,z))));return}
+if(mode===2&&o&&o[0]!==3)return commit(data.map(z=>z===o?[6-z[0],...z.slice(1)]:z));
+let l=Math.round($('w').value*10);if(!wall||!l)return $('hint').textContent='Escolha uma largura e clique sobre uma parede.';
+
+let [,x,y,u,v]=wall,L=lengthOf(wall)
+if(l>L+1e-7)return $('hint').textContent='A abertura é maior que a parede.'
+let p=Math.max(0,Math.min(L-l,Math.round(project(wall,a,b)[2]-l/2)))
+let at=t=>[x+(u-x)*t/L,y+(v-y)*t/L].map(n=>Math.max(0,Math.min(N,n)))
+let z=[mode,...at(p),...at(p+l)]
+if(data.some(o=>o[0]>0&&o[0]<5&&holds(wall,o)&&project(wall,o[1],o[2])[2]<p+l-1e-6&&project(wall,o[3],o[4])[2]>p+1e-6))return $('hint').textContent='Já existe uma abertura nesse trecho.'
+commit([...data,z])}
+function preview([a,b]){let [x,y]=start,w=Math.round($('w').value*10),h=Math.round($('h').value*10);
+if(mode>=10){
+if(mode===12){if(!tmp.length)tmp=[[7,x,y]];let z=tmp[0];if(a!==z.at(-2)||b!==z.at(-1))z.push(a,b)}
+else{let z=x<a||x===a&&y<b?[0,x,y,a,b]:[0,a,b,x,y];if(mode===11)z[0]=6;tmp=lengthOf(z)?[z]:[];$('measure').textContent=m(lengthOf(z))}
+return draw()}
+if(mode===1){if(Math.abs(a-x)>=Math.abs(b-y)){b=y;if(w)a=x+(a<x?-w:w)}else{a=x;if(w)b=y+(b<y?-w:w)}}
+else{if(w)a=x+(a<x?-w:w);if(h)b=y+(b<y?-h:h)}
+tmp=[];if(Math.min(a,b)<0||Math.max(a,b)>N){$('hint').textContent='Fora da grade. Escolha outro ponto.';return draw()}
+let i=Math.min(a,x),j=Math.min(b,y),u=Math.max(a,x),v=Math.max(b,y);
+if(!mode&&u>i&&v>j)tmp=[[0,i,j,u,j],[0,i,v,u,v],[0,i,j,i,v],[0,u,j,u,v]];
+if(mode&&u-i+v-j)tmp=[[0,i,j,u,v]];
+$('measure').textContent=mode?m(u-i+v-j):m(u-i)+' × '+m(v-j)+' · '+fmt((u-i)*(v-j)/100)+' m²';draw()}
+c.onpointerdown=e=>{if(e.button!==0)return;$('hint').textContent=tips[mode];let p=point(e),obj=hit(...p);
+if(mode===13){
+let wall=data.filter(z=>!z[0]&&near(z,...p)<=1.5).sort((a,b)=>near(a,...p)-near(b,...p))[0]
+if(!wall){$('hint').textContent='Comece o arraste sobre a parede.';return}
+let t=project(wall,...p)[2],l=lengthOf(wall);cut={wall,t:t<.51?0:l-t<.51?l:t};c.setPointerCapture(e.pointerId);cutPreview(...p);return}
+if(mode>=10){c.setPointerCapture(e.pointerId);start=p;tmp=[];preview(p);return}
+if(mode===4&&doorAt(...p)){single(...p);$('hint').textContent='Porta removida. A parede foi mantida. Use Desfazer para restaurar.';return}
+if(mode===4){let ink=data.findLast(z=>inkHit(z,...p));if(ink)return commit(data.filter(z=>z!==ink))}
+if(mode===9&&doorAt(...p)){
+let door=doorAt(...p);select(null);$('doorDelete').hidden=false;
+$('hint').textContent='Porta selecionada • '+m(lengthOf(door));
+$('doorDelete').onclick=()=>{if(data.includes(door))commit(data.filter(z=>z!==door));$('hint').textContent='Porta removida. A parede foi mantida.'};return}
+if(mode===9){select(obj);if(obj){c.setPointerCapture(e.pointerId);drag={p,next:obj}}return}
+if(mode===4&&obj)return commit(data.filter(z=>z!==obj));
+if(mode>=5)return put(form(...p),true);
+if(mode<2&&(!$('w').reportValidity()||(!mode&&!$('h').reportValidity())))return;if(mode>=2)return single(...p);c.setPointerCapture(e.pointerId);start=p;preview(p)};
+c.onpointermove=e=>{if(cut)return cutPreview(...point(e));if(drag){let [x,y]=point(e);drag.next=fit([5,sel[1]+x-drag.p[0],sel[2]+y-drag.p[1],...sel.slice(3)]);draw();return}if(start)preview(point(e))};
+c.onpointercancel=()=>{cut=null;drag=null;start=null;tmp=[];draw()};
+c.onpointerup=e=>{if(cut){cutPreview(...point(e));return applyCut()}if(drag){let z=drag.next;drag=null;if(z[1]!==sel[1]||z[2]!==sel[2])put(z);else draw();return}if(!start)return;preview(point(e));start=null;if(mode>=11){if(tmp[0]?.length>=5)commit([...data,...tmp]);else tmp=[];return}if(tmp.length)commit([...data,...tmp.filter(z=>!data.some(p=>holds(p,z)))])};
+$('undo').onclick=()=>{if(past.length){future.push(data);data=past.pop();refresh()}};
+$('redo').onclick=()=>{if(future.length){past.push(data);data=future.pop();refresh()}};
+$('clear').onclick=()=>{if(data.length&&confirm('Limpar a planta inteira?'))commit([])};
+$('zoom').onchange=()=>{s=$('zoom').value/10;c.width=c.height=N*s+48;draw()};
+function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+$('save').onclick=()=>download(new Blob([JSON.stringify(data)],{type:'application/json'}),'planta.json');
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{let d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d)||!d.every(z=>Array.isArray(z)&&z[0]===5?z.length===8&&z.slice(1,5).every(n=>Number.isFinite(n)&&n>=0&&n<=300)&&z[3]>0&&z[4]>0&&Number.isInteger(z[5])&&!!models[z[5]]&&[0,1,2,3].includes(z[6])&&typeof z[7]==='string'&&z[7].length<=60:Array.isArray(z)&&[0,2,3,4,6,7].includes(z[0])&&z.slice(1).every(n=>Number.isFinite(n)&&n>=0&&n<=N)&&(z[0]===7?z.length>=5&&z.length%2===1:z.length===5&&lengthOf(z)>0)))throw Error();commit(d)}catch{alert('Projeto inválido. Use um arquivo salvo pelo Traço.')}e.target.value=''};
+$('png').onclick=()=>{if(!data.length)return alert('Insira um item primeiro.');draw(true);let out=document.createElement('canvas'),r=out.getContext('2d'),ext=data.map(z=>{if(z[0]===5)return [5,...bounds(z)];if(z[0]!==7)return z;let b=[7,N,N,0,0];for(let i=1;i<z.length;i+=2){b[1]=Math.min(b[1],z[i]);b[2]=Math.min(b[2],z[i+1]);b[3]=Math.max(b[3],z[i]);b[4]=Math.max(b[4],z[i+1])}return b}),X=ext.flatMap(z=>[z[1],z[3]]),Y=ext.flatMap(z=>[z[2],z[4]]),x=Math.max(0,Math.min(...X)*s-70),y=Math.max(0,Math.min(...Y)*s-70);out.width=Math.max(360,Math.max(...X)*s-x+120);out.height=Math.max(...Y)*s-y+175;r.fillStyle='white';r.fillRect(0,0,out.width,out.height);r.drawImage(c,-x,-y);draw();r.fillStyle='#163444';r.fillRect(0,out.height-52,out.width,52);r.fillStyle='white';r.font='16px Arial';r.fillText('Área fechada '+fmt(A)+' m²   •   Grade de 10 cm',18,out.height-20);out.toBlob(b=>download(b,'planta.png'))};
+$('zoom').onchange();choose(0);refresh()
+</script><style>
+#access{width:min(420px,94vw);border:none;border-radius:18px;color:#193442;padding:28px;box-shadow:0 20px 80px #11293244}
+#access::backdrop{background:#123143aa;backdrop-filter:blur(5px)}
+#access h2{font-size:25px;margin:10px 0}#access p{line-height:1.45}
+#access form,#access label{display:grid;gap:8px}#access form{gap:14px}
+#access input,#access button{width:100%;padding:12px}#access button:disabled{cursor:default}
+#access .primary{background:#08796d;color:white;border:0}#access .link{border:none;color:#07695e;padding:8px}
+#access #feedback{font-size:14px;color:#82401a}#access hr{border:0;border-top:1px solid #dce5e6;margin:18px 0}
+#access .brand{color:#08796d;font-weight:700;letter-spacing:2px}
+#account{max-width:220px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+</style>
+<dialog id="access" aria-labelledby="accessTitle">
+<div class="brand">◩ TRAÇO 2.0</div>
+<h2 id="accessTitle">Acesse sua conta</h2>
+<p id="feedback" role="status" aria-live="polite"></p>
+<div id="loginBlock" hidden>
+<div id="googleOpt"><button id="googleIn">Entrar com Google</button><hr></div>
+<form id="credentials">
+<label>E-mail<input type="email" id="emailIn" required autocomplete="username"></label>
+<label>Senha<input id="passIn" type="password" required minlength="6" autocomplete="current-password"></label>
+<button class="primary" id="submitIn">Entrar com e-mail</button>
+</form>
+<button class="link" id="switchIn">Criar conta</button>
+<button class="link" id="resetIn">Esqueci minha senha</button>
+</div>
+<div id="profileBlock" hidden><button id="signOut">Sair da conta</button></div>
+<hr><button id="visitor">Continuar como visitante</button><small id="freeNote">Versão 1 completa e gratuita, com todas as ferramentas, arquivos locais e exportação PNG.</small>
+<p><small>Seus desenhos ficam neste dispositivo. Use <b style="font-size:inherit">Salvar projeto</b> antes de fechar a página.</small></p>
+</dialog>
+<script>
+(()=>{
+const ui=id=>document.getElementById(id), dialog=ui('access'), config={apiKey:'AIzaSyASbvnbHLcBWEQakok5PKQv1ioVRZXkNjw',authDomain:'traco-plan.firebaseapp.com',projectId:'traco-plan',appId:'1:450679684069:web:07e6f4ac54ddb2dec60d0c'};
+let auth,api,user=null,register=false,busy=false,ready=false;
+const message=t=>ui('feedback').textContent=t;
+const disable=b=>{busy=b;dialog.querySelectorAll('button,input').forEach(e=>e.disabled=b)};
+function fields(){
+ui('submitIn').textContent=register?'Criar conta':'Entrar com e-mail';
+ui('switchIn').textContent=register?'Já tenho conta':'Criar conta';
+ui('resetIn').hidden=register;
+ui('passIn').autocomplete=register?'new-password':'current-password';
+ui('passIn').value=''
+}
+function render(){
+ui('loginBlock').hidden=!ready||!!user;ui('profileBlock').hidden=!user;
+ui('account').textContent=user?'Minha conta':'Entrar';
+ui('freeNote').hidden=!!user;ui('visitor').textContent=user?'Voltar ao editor':'Continuar como visitante';
+ui('accessTitle').textContent=user?'Minha conta':'Acesse sua conta';
+if(user)message(user.email||'Conta conectada');
+else if(ready)message('');
+fields()
+}
+ui('account').onclick=()=>{render();dialog.showModal()};
+ui('visitor').onclick=()=>dialog.close();
+dialog.onclose=()=>{ui('credentials').reset();register=false;fields()};
+dialog.oncancel=e=>{if(busy)e.preventDefault()};
+ui('switchIn').onclick=()=>{register=!register;fields();message('')};
+const errors={
+'auth/popup-closed-by-user':'A janela do Google foi fechada.',
+'auth/popup-blocked':'Permita janelas pop-up para entrar com Google.',
+'auth/invalid-credential':'Confira seu e-mail e sua senha.',
+'auth/invalid-email':'Confira o endereço de e-mail.',
+'auth/email-already-in-use':'Tente entrar ou recuperar sua senha.',
+'auth/weak-password':'Escolha uma senha mais forte.',
+'auth/too-many-requests':'Aguarde alguns minutos e tente de novo.',
+'auth/network-request-failed':'Verifique sua conexão e tente novamente.',
+'auth/unauthorized-domain':'O domínio do editor precisa ser autorizado no Firebase.'
+};
+async function action(fn,done){
+if(!ready||busy)return;
+disable(true);message('Aguarde…');
+try{await fn();if(done)message(done);else dialog.close()}
+catch(e){message(errors[e.code]||'Não foi possível concluir. Tente novamente.')}
+finally{disable(false);ui('passIn').value=''}
+}
+ui('googleIn').onclick=()=>action(()=>api.signInWithPopup(auth,new api.GoogleAuthProvider().setCustomParameters({prompt:'select_account'})));
+ui('credentials').onsubmit=e=>{
+e.preventDefault();const email=ui('emailIn').value.trim(),pass=ui('passIn').value;
+action(()=>register?api.createUserWithEmailAndPassword(auth,email,pass):api.signInWithEmailAndPassword(auth,email,pass))
+};
+ui('resetIn').onclick=()=>{if(ui('emailIn').reportValidity())action(()=>api.sendPasswordResetEmail(auth,ui('emailIn').value.trim()),'Se houver uma conta com esse e-mail, confira sua caixa de entrada.')};
+ui('signOut').onclick=()=>action(()=>api.signOut(auth),'Você saiu da conta. Salve seu desenho antes de fechar a aba.');
+async function init(){
+dialog.showModal();
+if(location.protocol==="file:")return message("Para entrar na conta, use a versão hospedada do Traço. Neste arquivo, a versão 1 completa está disponível como visitante.");if(!config)return message('Versão em teste. O login aguarda configuração do Firebase. Você já pode usar o editor como visitante.');
+message('Conectando ao Firebase…');
+try{
+const base='https://www.gstatic.com/firebasejs/13.5.1/';
+const [app,lib]=await Promise.all([import(base+'firebase-app.js'),import(base+'firebase-auth.js')]);
+api=lib;auth=api.getAuth(app.initializeApp(config));auth.languageCode='pt-BR';
+await api.setPersistence(auth,api.browserSessionPersistence);
+let first=true;
+api.onAuthStateChanged(auth,u=>{
+user=u;ready=true;render();if(first&&u)dialog.close();first=false
+})
+}catch{message('Login indisponível no momento. Você pode continuar como visitante.')}
+}
+init()
+})();
+</script>
+</html>
+
+
+
