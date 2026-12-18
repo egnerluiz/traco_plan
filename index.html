@@ -14,20 +14,20 @@
 <button id="remove">Excluir</button>
 </div>
 <style>#tools,#options:not([hidden]){display:flex;gap:6px;flex-wrap:wrap;align-items:center}#options{width:100%}#remove{color:#9b3636}#tools button{padding:8px 10px}</style>
-<label id="widthLabel">Largura (m) <input type="number" id="w" min="0.1" max="30" step=".1" placeholder="Livre"></label><label id="heightLabel">Altura (m) <input id="h" type="number" min=".1" max="30" step=".1" placeholder="Livre"></label><span id="hint"></span></section>
+<label id="widthLabel">Largura (m) <input type="number" id="w" min="0.1" max="30" step=".1" placeholder="Livre"></label><label id="heightLabel">Altura (m) <input id="h" type="number" min=".1" max="30" step=".1" placeholder="Livre"></label><button hidden id="doorDelete" style="color:#9b3636">Excluir porta</button><span id="hint"></span></section>
 <main><canvas id="board" aria-label="Grade de desenho de 30 por 30 metros"></canvas></main>
 <footer><b id="area"></b><span id="measure"></span><small>Grade de 10 cm · Linhas fortes a cada metro</small><label>Zoom <select id="zoom"><option value="40">50%</option><option value="80" selected>100%</option><option value="120">150%</option></select></label></footer>
 <script>
 const $=id=>document.getElementById(id),c=$('board'),g=c.getContext('2d'),N=300,fmt=n=>n.toLocaleString('pt-BR',{maximumFractionDigits:2}),m=n=>fmt(n/10)+' m';
 let data=[],past=[],future=[],mode=0,start=null,tmp=[],s=8,A=0;
-const names=['▭ Cômodo','╱ Parede','◿ Porta','═ Janela','⌫ Apagar'],tips=['Arraste de um canto ao outro ou preencha as duas medidas e clique.','Arraste na horizontal ou vertical. A largura define o comprimento.','Clique na parede. Clique de novo na porta para inverter a abertura.','Clique na parede para inserir uma janela.','Clique na linha ou na abertura que deseja excluir.'];
+const names=['▭ Cômodo','╱ Parede','◿ Porta','═ Janela','⌫ Apagar'],tips=['Arraste de um canto ao outro ou preencha as duas medidas e clique.','Arraste na horizontal ou vertical. A largura define o comprimento.','Clique na parede. Clique de novo na porta para inverter a abertura.','Clique na parede para inserir uma janela.','Clique na porta, no arco ou no vão para apagar só a porta. Clique em outros itens para removê-los.'];
 const models=[['Texto',1,.22],['Sofá',2.1,.9],['Cama de casal',1.58,1.98],['Cama de solteiro',.88,1.88],['Mesa com 4 cadeiras',1.8,1.6],['Poltrona',.85,.85],['Guarda-roupa',2,.6],['Escrivaninha',1.2,.6],['Cadeira',.48,.5],['Bancada com pia',1.4,.6],['Fogão',.6,.65],['Geladeira',.7,.7],['Planta em vaso',.7,.7],['Vaso sanitário',.4,.7],['Bancada sem pia',1.8,.6],['TV',1.24,.25],['Escada reta',1,3.6],['Escada em L',2.5,2.5]];
 let sel=null,drag=null,rotation=0;
 names.push('T Texto','Móveis','Planta em vaso','Vaso sanitário','✥ Mover / editar');
 tips.push(...Array(4).fill('Clique na grade para inserir. Depois, arraste para mover.'),'Clique em um item para editar ou arraste para mover.');
 for(let k of [1,2,3,4,5,6,7,8,9,14,10,11,15,16,17]){let o=document.createElement('option');o.value=k;o.textContent=models[k][0];$('model').append(o)}
 function kind(){return mode===5?0:mode===6?+$('model').value:mode===7?12:13}
-function panel(){
+function panel(){$('doorDelete').hidden=true;
 let k=sel?sel[5]:kind(),show=mode>=5&&mode<=9&&(mode!==9||sel);
 $('options').hidden=!show;$('catalog').hidden=mode!==6;$('caption').hidden=$('wide').hidden=false;$('caption').hidden=k!==0;$('wide').hidden=!k;
 $('dimension').textContent=k?'Profundidade (m)':'Altura da letra (m)';
@@ -174,8 +174,21 @@ function holds(z,[k,a,b,i,j]){return !z[0]&&near(z,a,b)<1e-6&&near(z,i,j)<1e-6}
 function inkHit(z,a,b){if(z[0]===6)return near(z,a,b)<=1.3
 if(z[0]===7)for(let i=1;i+3<z.length;i+=2)if(near([0,...z.slice(i,i+4)],a,b)<=1.3)return true
 return false}
+function doorAt(a,b){
+const tol=Math.max(1,8/s)
+let best=null,min=Infinity
+for(let z of data){
+let [t,x,y,u,v]=z
+if(t!==2&&t!==4)continue
+let l=lengthOf(z),dx=(u-x)/l,dy=(v-y)/l
+let X=(a-x)*dx+(b-y)*dy,Y=((a-x)*dy-(b-y)*dx)*(t===4?-1:1)
+let dist=Math.min(near(z,a,b),Math.hypot(X,Y-Math.min(l,Math.max(0,Y))))
+if(X>=0&&Y>=0)dist=Math.min(dist,Math.abs(Math.hypot(X,Y)-l))
+if(dist<=tol&&dist<min){best=z;min=dist}
+}
+return best}
 function single(a,b){
-let o=data.find(z=>z[0]&&z[0]<5&&near(z,a,b)<=1),wall=data.filter(z=>!z[0]&&near(z,a,b)<=1).sort((p,q)=>near(p,a,b)-near(q,a,b))[0];
+let o=doorAt(a,b)||data.find(z=>z[0]&&z[0]<5&&near(z,a,b)<=1),wall=data.filter(z=>!z[0]&&near(z,a,b)<=1).sort((p,q)=>near(p,a,b)-near(q,a,b))[0];
 if(mode===4){let d=data.filter(z=>z!==(o||wall));if(d.length<data.length)commit(d.filter(z=>z[0]>=5||!z[0]||d.some(p=>holds(p,z))));return}
 if(mode===2&&o&&o[0]!==3)return commit(data.map(z=>z===o?[6-z[0],...z.slice(1)]:z));
 let l=Math.round($('w').value*10);if(!wall||!l)return $('hint').textContent='Escolha uma largura e clique sobre uma parede.';
@@ -201,7 +214,12 @@ if(mode&&u-i+v-j)tmp=[[0,i,j,u,v]];
 $('measure').textContent=mode?m(u-i+v-j):m(u-i)+' × '+m(v-j)+' · '+fmt((u-i)*(v-j)/100)+' m²';draw()}
 c.onpointerdown=e=>{if(e.button!==0)return;$('hint').textContent=tips[mode];let p=point(e),obj=hit(...p);
 if(mode>=10){c.setPointerCapture(e.pointerId);start=p;tmp=[];preview(p);return}
+if(mode===4&&doorAt(...p)){single(...p);$('hint').textContent='Porta removida. A parede foi mantida. Use Desfazer para restaurar.';return}
 if(mode===4){let ink=data.findLast(z=>inkHit(z,...p));if(ink)return commit(data.filter(z=>z!==ink))}
+if(mode===9&&doorAt(...p)){
+let door=doorAt(...p);select(null);$('doorDelete').hidden=false;
+$('hint').textContent='Porta selecionada • '+m(lengthOf(door));
+$('doorDelete').onclick=()=>{if(data.includes(door))commit(data.filter(z=>z!==door));$('hint').textContent='Porta removida. A parede foi mantida.'};return}
 if(mode===9){select(obj);if(obj){c.setPointerCapture(e.pointerId);drag={p,next:obj}}return}
 if(mode===4&&obj)return commit(data.filter(z=>z!==obj));
 if(mode>=5)return put(form(...p),true);
